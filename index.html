@@ -445,7 +445,7 @@ async function runPhotoInference(){
    if(mode!=="photo" || g!==generation) return;
    lastMs=performance.now()-t1;
    ds=mapDets(out,v);
-   if(DEBUG){ var sm=[]; for(var z=0;z<ds.length && z<3;z++) sm.push(CLS[ds[z].c]+" "+Math.round(ds[z].s*100)+"%"); $("modelState").textContent="DEBUG · vue "+(vi+1)+"/"+views.length+" ["+v.x+","+v.y+" "+v.w+"x"+v.h+"] : "+(sm.length?sm.join(", "):"aucune")+(vi>0?"  ||  "+$("modelState").textContent.replace("DEBUG · ",""):""); }
+   if(DEBUG){ var sm=[]; for(var z=0;z<ds.length && z<3;z++) sm.push(CLS[ds[z].c]+" "+Math.round(ds[z].s*100)+"% ["+Math.round(ds[z].x1-ds[z].x0)+"x"+Math.round(ds[z].y1-ds[z].y0)+"]"); $("modelState").textContent="DEBUG · vue "+(vi+1)+"/"+views.length+" ["+v.x+","+v.y+" "+v.w+"x"+v.h+"] : "+(sm.length?sm.join(", "):"aucune")+(vi>0?"  ||  "+$("modelState").textContent.replace("DEBUG · ",""):""); }
    for(var k=0;k<ds.length;k++) all.push(ds[k]);
    lastDets=mergeDets(all.slice(),W,H);
    drawPhoto();
