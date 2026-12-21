@@ -143,7 +143,35 @@ function decode(scores,boxes,w,h){
   }
  }
  out.sort(function(a,b){return b.s-a.s;});
- return out;
+ return suppress(out,w,h);
+}
+
+/* Filtre les cadres hors champ et les détections en double (même objet proposé plusieurs fois). */
+function suppress(list,w,h){
+ var kept=[], i, j, a, b;
+ for(i=0;i<list.length;i++){
+  a=list[i];
+  var ox=(a.x1-a.x0)*(a.y1-a.y0); if(!(ox>0)) continue;
+  var x0=Math.max(0,a.x0), y0=Math.max(0,a.y0), x1=Math.min(w,a.x1), y1=Math.min(h,a.y1);
+  var vw=x1-x0, vh=y1-y0; if(vw<6||vh<6) continue;
+  if((vw*vh)/ox<0.45) continue;
+  var cx=(a.x0+a.x1)/2, cy=(a.y0+a.y1)/2;
+  if(cx<0||cx>w||cy<0||cy>h) continue;
+  var dup=false;
+  for(j=0;j<kept.length;j++){
+   b=kept[j];
+   var iw=Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0), ih=Math.min(a.y1,b.y1)-Math.max(a.y0,b.y0);
+   if(iw<=0||ih<=0) continue;
+   var inter=iw*ih, aa=(a.x1-a.x0)*(a.y1-a.y0), bb=(b.x1-b.x0)*(b.y1-b.y0);
+   var iou=inter/(aa+bb-inter), contain=inter/Math.min(aa,bb);
+   if(iou>0.45||contain>0.75){ dup=true; break; }
+  }
+  if(dup) continue;
+  a.x0=x0; a.y0=y0; a.x1=x1; a.y1=y1;
+  kept.push(a);
+  if(kept.length>=60) break;
+ }
+ return kept;
 }
 function visibleDets(){return lastDets.filter(function(d){return d.s>=threshold;});}
 
@@ -160,8 +188,9 @@ function drawBoxes(g,cw,ch,dets){
   var label=CLS[d.c]+"  "+Math.round(d.s*100)+" %";
   var tw=g.measureText(label).width, pad=lw*1.4, bh=fs+lw*2.4;
   var ty=y-bh; if(ty<0) ty=y;
-  g.fillStyle=COLORS[d.c]; g.fillRect(x,ty,tw+pad*2,bh);
-  g.fillStyle="#140609"; g.fillText(label,x+pad,ty+bh/2+1);
+  var bw=tw+pad*2, lx=x; if(lx+bw>cw) lx=Math.max(0,cw-bw);
+  g.fillStyle=COLORS[d.c]; g.fillRect(lx,ty,bw,bh);
+  g.fillStyle="#140609"; g.fillText(label,lx+pad,ty+bh/2+1);
  }
 }
 
