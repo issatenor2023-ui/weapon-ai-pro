@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a0f16">
+<title>WEAPON AI PRO — détection d’armes en temps réel</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+:root{--bg:#070b11;--panel:#101925;--panel2:#0b131d;--line:#233246;--text:#f4f7fb;--muted:#93a4b8;--red:#e63946;--red2:#ff5461;--green:#35d07f;--amber:#ffb020}
+*{box-sizing:border-box}
+html,body{margin:0;background:radial-gradient(1200px 600px at 50% -10%,#152233 0%,#070b11 60%);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;min-height:100%}
+header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line);background:#0b121bcc;position:sticky;top:0;z-index:5;backdrop-filter:blur(8px)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:900;letter-spacing:.06em;font-size:19px}
+.brand img{width:38px;height:38px;border-radius:10px;display:block}
+.brand em{font-style:normal;color:var(--red2)}
+.pill{font-size:11px;font-weight:800;letter-spacing:.08em;color:#ffd7da;background:#3a1419;border:1px solid #6b2029;border-radius:999px;padding:4px 9px}
+main{max-width:760px;margin:auto;padding:12px 12px 36px}
+#state{margin:4px 4px 10px;color:var(--muted);font-size:13px}
+#state.on{color:var(--green);font-weight:700}
+#state.alarm{color:var(--red2);font-weight:800}
+.alert{margin:0 0 10px;padding:12px 14px;border-radius:14px;border:1px solid #ff6b76;background:linear-gradient(180deg,#54141b,#360b11);box-shadow:0 0 0 1px #ff6b7633,0 8px 30px #e6394640;animation:pulse 1.1s ease-in-out infinite}
+.alert[hidden]{display:none}
+#alertTitle{font-weight:900;letter-spacing:.03em;color:#fff;font-size:17px}
+#alertDetail{margin-top:3px;color:#ffcdd1;font-size:14px;font-weight:600}
+@keyframes pulse{50%{box-shadow:0 0 0 4px #ff6b7622,0 8px 34px #e6394670}}
+.stage{position:relative;border-radius:16px;overflow:hidden;background:#000;border:1px solid var(--line);min-height:54vh;display:flex;align-items:center;justify-content:center}
+#view{display:block;width:100%;height:auto;max-height:72vh;object-fit:contain;background:#000}
+#view[hidden]{display:none}
+#placeholder{color:#b3c1d1;text-align:center;padding:28px 22px;line-height:1.6;font-size:14px}
+#placeholder[hidden]{display:none}
+#video{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;left:0;top:0}
+.controls{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+button,.filebtn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:14px 12px;border:0;border-radius:13px;font:800 15px system-ui,Arial,sans-serif;cursor:pointer;text-align:center;user-select:none}
+button:disabled{opacity:.5}
+#btnStart{grid-column:1/-1;background:linear-gradient(180deg,#f04b57,#c81e2c);color:#fff;box-shadow:0 6px 18px #e6394640}
+#btnStart.stop{background:#213044;color:#e7eef7;box-shadow:none;border:1px solid var(--line)}
+button.sec,.filebtn{background:var(--panel);color:var(--text);border:1px solid var(--line)}
+.filebtn input{display:none}
+.panel{margin-top:12px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.thrRow{display:flex;align-items:center;gap:12px}
+.thrRow label{flex:1;font-size:13px;color:var(--muted)}
+.thrRow b{color:var(--text);font-size:15px;min-width:44px;text-align:right}
+input[type=range]{width:100%;accent-color:var(--red);height:28px;margin:4px 0 -2px}
+.hint{font-size:12px;color:#8596aa}
+#perf{font-size:12px;color:var(--muted);margin-top:6px;min-height:16px}
+#modelState{font-size:12px;color:var(--muted);margin-top:8px}
+small.disc{display:block;margin-top:14px;padding:12px 14px;border-radius:12px;background:#10101080;border:1px solid #3b2a17;color:#e8c890;font-size:12px;line-height:1.55}
+footer{margin-top:14px;color:#6f8094;font-size:11px;line-height:1.5;text-align:center}
+footer a{color:#9fb6cf}
+</style>
+</head>
+<body>
+<header>
+ <div class="brand"><img src="icon-192.png" alt=""><span>WEAPON AI <em>PRO</em></span></div>
+ <span class="pill">100 % LOCAL</span>
+</header>
+<main>
+ <div id="state">Initialisation…</div>
+ <div id="alert" class="alert" hidden role="alert" aria-live="assertive">
+   <div id="alertTitle">⚠ ALERTE — ARME DÉTECTÉE</div>
+   <div id="alertDetail"></div>
+ </div>
+ <div class="stage">
+   <video id="video" playsinline muted autoplay></video>
+   <canvas id="view" hidden></canvas>
+   <div id="placeholder">Démarrage de la caméra…<br><span class="hint">Autorisez l’accès lorsque Chrome le demande.</span></div>
+ </div>
+ <div class="controls">
+  <button id="btnStart" type="button">Démarrer la caméra</button>
+  <button id="btnSwitch" class="sec" type="button">Caméra avant / arrière</button>
+  <label class="filebtn">Analyser une photo<input id="photoFile" type="file" accept="image/*"></label>
+ </div>
+ <div class="panel">
+  <div class="thrRow">
+   <label for="thr">Seuil de détection <input id="thr" type="range" min="0.20" max="0.90" step="0.05" value="0.45"><span class="hint">Plus haut = moins de fausses alertes ; plus bas = plus sensible.</span></label>
+   <b id="thrv">0,45</b>
+  </div>
+  <div id="perf"></div>
+  <div id="modelState">Chargement du moteur de détection…</div>
+ </div>
+ <small class="disc"><b>À lire.</b> Cette application repère des formes évoquant une arme à feu ou un couteau. Elle ne peut pas distinguer une arme réelle d’un jouet, d’une réplique, d’un accessoire ou d’un couteau de cuisine, et elle peut se tromper (faux positifs comme faux négatifs). Une absence d’alerte ne signifie pas qu’aucune arme n’est présente. Ne l’utilisez pas comme seule base pour juger une personne ou une situation.</small>
+ <footer>Modèle tinylens/weapon-detector-small (D-FINE nano, int8, Apache-2.0) · ONNX Runtime Web · les images sont analysées sur l’appareil et ne sont jamais envoyées.</footer>
+</main>
+<script src="ort/ort.min.js"></script>
+<script>
+(function(){
+"use strict";
+var $=function(id){return document.getElementById(id);};
+var S=640, CLS=["Arme à feu","Couteau"], COLORS=["#ff3b4e","#ffb020"];
+var video=$("video"), canvas=$("view"), ctx=canvas.getContext("2d");
+var tmp=document.createElement("canvas"); tmp.width=S; tmp.height=S;
+var tctx=tmp.getContext("2d",{willReadFrequently:true});
+var session=null, modelState="loading";
+var stream=null, facing="environment", mode="idle";
+var generation=0, starting=false;
+var lastDets=[], lastMs=0, fpsAvg=0;
+var threshold=0.45, alertOn=false, hitFrames=0, missFrames=0;
+var photoBase=null, audioCtx=null;
+
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
+function setState(t,cls){var el=$("state");el.textContent=t;el.className=cls||"";}
+
+/* ---------- Modèle ---------- */
+async function initModel(){
+ try{
+  if(typeof ort==="undefined") throw new Error("moteur ONNX Runtime introuvable");
+  ort.env.wasm.wasmPaths=new URL("./ort/",location.href).href;
+  ort.env.wasm.numThreads=1;
+  ort.env.wasm.simd=true;
+  ort.env.logLevel="error";
+  $("modelState").textContent="Téléchargement du modèle (7 Mo)…";
+  session=await ort.InferenceSession.create("./model/weapon-detector-small-int8.onnx",{executionProviders:["wasm"]});
+  modelState="ready";
+  $("modelState").textContent="Modèle prêt · D-FINE nano int8 · 7 Mo · exécution locale";
+  if(mode==="idle" && !starting) setState("Modèle prêt. Choisissez « Démarrer la caméra » ou « Analyser une photo ».","");
+ }catch(e){
+  modelState="error";
+  $("modelState").textContent="Modèle indisponible : "+(e&&e.message?e.message:e);
+  if(mode==="idle") setState("Impossible de charger le modèle de détection.","");
+ }
+}
+
+function tensorFrom(source){
+ tctx.imageSmoothingQuality="high";
+ tctx.drawImage(source,0,0,S,S);
+ var d=tctx.getImageData(0,0,S,S).data;
+ var x=new Float32Array(3*S*S), n=S*S, i, j=0;
+ for(i=0;i<n;i++,j+=4){x[i]=d[j]/255;x[n+i]=d[j+1]/255;x[2*n+i]=d[j+2]/255;}
+ return new ort.Tensor("float32",x,[1,3,S,S]);
+}
+
+function decode(scores,boxes,w,h){
+ var q=scores.dims[1], out=[], i, c, cx, cy, bw, bh, s;
+ for(i=0;i<q;i++){
+  cx=boxes.data[i*4]; cy=boxes.data[i*4+1]; bw=boxes.data[i*4+2]; bh=boxes.data[i*4+3];
+  for(c=0;c<CLS.length;c++){
+   s=scores.data[i*CLS.length+c];
+   if(s>=0.10) out.push({c:c,s:s,x0:(cx-bw/2)*w,y0:(cy-bh/2)*h,x1:(cx+bw/2)*w,y1:(cy+bh/2)*h});
+  }
+ }
+ out.sort(function(a,b){return b.s-a.s;});
+ return out;
+}
+function visibleDets(){return lastDets.filter(function(d){return d.s>=threshold;});}
+
+/* ---------- Dessin ---------- */
+function drawBoxes(g,cw,ch,dets){
+ var lw=Math.max(2,Math.round(cw/320));
+ var fs=Math.max(13,Math.round(cw/32));
+ g.lineWidth=lw; g.font="800 "+fs+"px system-ui,Arial,sans-serif"; g.textBaseline="middle";
+ for(var k=0;k<dets.length;k++){
+  var d=dets[k];
+  var x=Math.max(0,d.x0), y=Math.max(0,d.y0), x2=Math.min(cw,d.x1), y2=Math.min(ch,d.y1);
+  var w=x2-x, h=y2-y; if(w<2||h<2) continue;
+  g.strokeStyle=COLORS[d.c]; g.strokeRect(x,y,w,h);
+  var label=CLS[d.c]+"  "+Math.round(d.s*100)+" %";
+  var tw=g.measureText(label).width, pad=lw*1.4, bh=fs+lw*2.4;
+  var ty=y-bh; if(ty<0) ty=y;
+  g.fillStyle=COLORS[d.c]; g.fillRect(x,ty,tw+pad*2,bh);
+  g.fillStyle="#140609"; g.fillText(label,x+pad,ty+bh/2+1);
+ }
+}
+
+/* ---------- Alerte ---------- */
+function describe(vis){
+ var parts=[];
+ for(var c=0;c<CLS.length;c++){
+  var arr=vis.filter(function(d){return d.c===c;});
+  if(!arr.length) continue;
+  var mx=Math.round(Math.max.apply(null,arr.map(function(d){return d.s;}))*100);
+  parts.push(arr.length>1 ? arr.length+" × "+CLS[c]+" (jusqu’à "+mx+" %)" : CLS[c]+" — "+mx+" %");
+ }
+ return parts.join(" · ");
+}
+function paintAlert(vis){
+ var gun=vis.some(function(d){return d.c===0;});
+ $("alertTitle").textContent=gun ? "⚠ ALERTE — ARME À FEU DÉTECTÉE" : "⚠ ALERTE — COUTEAU DÉTECTÉ";
+ $("alertDetail").textContent=describe(vis);
+}
+function hideAlert(){ $("alert").hidden=true; alertOn=false; }
+function ensureAudio(){
+ try{
+  if(!audioCtx){var AC=window.AudioContext||window.webkitAudioContext; if(AC) audioCtx=new AC();}
+  if(audioCtx && audioCtx.state==="suspended") audioCtx.resume();
+ }catch(e){}
+}
+function beep(){
+ if(!audioCtx) return;
+ try{
+  var t=audioCtx.currentTime;
+  [0,0.24].forEach(function(off){
+   var o=audioCtx.createOscillator(), g=audioCtx.createGain();
+   o.type="square"; o.frequency.value=980;
+   g.gain.setValueAtTime(0.0001,t+off); g.gain.exponentialRampToValueAtTime(0.12,t+off+0.02);
+   g.gain.exponentialRampToValueAtTime(0.0001,t+off+0.17);
+   o.connect(g); g.connect(audioCtx.destination); o.start(t+off); o.stop(t+off+0.18);
+  });
+ }catch(e){}
+}
+function raiseAlert(vis,sound){
+ alertOn=true; $("alert").hidden=false; paintAlert(vis);
+ if(sound){
+  ensureAudio(); beep();
+  try{ if(navigator.vibrate) navigator.vibrate([380,120,380]); }catch(e){}
+ }
+}
+
+/* ---------- Caméra ---------- */
+async function startCamera(){
+ if(starting || mode==="camera") return;
+ starting=true;
+ setState("Demande d’accès à la caméra…","");
+ $("btnStart").disabled=true;
+ try{
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+   throw new Error("Caméra indisponible : ouvrez l’adresse HTTPS de l’application dans Chrome.");
+  }
+  ensureAudio();
+  if(stream){ stream.getTracks().forEach(function(t){t.stop();}); stream=null; }
+  stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:720}}});
+  video.srcObject=stream;
+  await video.play();
+  mode="camera"; lastDets=[]; hitFrames=0; missFrames=0; alertOn=false; $("alert").hidden=true; fpsAvg=0;
+  photoBase=null;
+  $("placeholder").hidden=true; canvas.hidden=false;
+  $("btnStart").textContent="Arrêter la caméra"; $("btnStart").classList.add("stop");
+  setState(modelState==="ready" ? "● DÉTECTION ACTIVE" : "● CAMÉRA ACTIVE — chargement du modèle…", modelState==="ready"?"on":"");
+  var g=++generation;
+  renderLoop(g); detectLoop(g);
+ }catch(err){
+  var msg=err&&err.message?err.message:"Impossible d’ouvrir la caméra.";
+  if(err&&err.name==="NotAllowedError") msg="Accès caméra refusé. Autorisez la caméra pour ce site dans les paramètres de Chrome, puis réessayez.";
+  if(err&&err.name==="NotFoundError") msg="Aucune caméra détectée sur cet appareil.";
+  setState("Caméra non démarrée","");
+  $("placeholder").hidden=false;
+  $("placeholder").innerHTML="";
+  $("placeholder").appendChild(document.createTextNode(msg));
+  var sp=document.createElement("br"), sm=document.createElement("span"); sm.className="hint"; sm.textContent="Vous pouvez aussi analyser une photo.";
+  $("placeholder").appendChild(sp); $("placeholder").appendChild(sm);
+  canvas.hidden=true;
+  $("btnStart").textContent="Réessayer la caméra"; $("btnStart").classList.remove("stop");
+ }finally{ starting=false; $("btnStart").disabled=false; }
+}
+
+function stopCamera(){
+ generation++;
+ if(stream){ stream.getTracks().forEach(function(t){t.stop();}); stream=null; }
+ try{ video.pause(); }catch(e){}
+ video.srcObject=null;
+ mode="idle"; lastDets=[]; hitFrames=0; missFrames=0; fpsAvg=0; alertOn=false; $("alert").hidden=true;
+ canvas.hidden=true; $("placeholder").hidden=false;
+ $("placeholder").innerHTML="Caméra arrêtée.<br><span class="hint">Appuyez sur « Démarrer la caméra » pour reprendre.</span>";
+ $("btnStart").textContent="Démarrer la caméra"; $("btnStart").classList.remove("stop");
+ $("perf").textContent="";
+ setState(modelState==="ready" ? "Caméra arrêtée." : "Caméra arrêtée · modèle en cours de chargement…","");
+}
+
+function renderLoop(g){
+ if(g!==generation || mode!=="camera") return;
+ var vw=video.videoWidth, vh=video.videoHeight;
+ if(vw && vh){
+  if(canvas.width!==vw || canvas.height!==vh){ canvas.width=vw; canvas.height=vh; }
+  ctx.drawImage(video,0,0,vw,vh);
+  drawBoxes(ctx,vw,vh,visibleDets());
+ }
+ requestAnimationFrame(function(){renderLoop(g);});
+}
+
+async function detectLoop(g){
+ while(g===generation && mode==="camera"){
+  if(modelState==="error"){ await sleep(600); continue; }
+  if(modelState!=="ready" || video.readyState<2 || !video.videoWidth){ await sleep(150); continue; }
+  if(document.hidden){ await sleep(300); continue; }
+  try{
+   var t0=performance.now();
+   var out=await session.run({pixel_values:tensorFrom(video)});
+   if(g!==generation || mode!=="camera") return;
+   lastMs=performance.now()-t0;
+   var inst=1000/Math.max(1,lastMs+45);
+   fpsAvg=fpsAvg? fpsAvg*0.75+inst*0.25 : inst;
+   lastDets=decode(out.scores,out.boxes,canvas.width,canvas.height);
+   cameraFrame();
+  }catch(e){
+   setState("Erreur d’analyse : "+(e&&e.message?e.message:e),"alarm");
+   await sleep(900);
+  }
+  await sleep(30);
+ }
+}
+
+function cameraFrame(){
+ var vis=visibleDets();
+ if(vis.length>0){ hitFrames++; missFrames=0; } else { hitFrames=0; missFrames++; }
+ if(hitFrames>=2){
+  if(!alertOn){ raiseAlert(vis,true); setState("● ALERTE EN COURS","alarm"); }
+  else { paintAlert(vis); }
+ } else if(alertOn && missFrames>=3){ hideAlert(); setState("● DÉTECTION ACTIVE","on"); }
+ else if(!alertOn){ setState("● DÉTECTION ACTIVE","on"); }
+ $("perf").textContent="Analyse : "+Math.round(lastMs)+" ms · "+fpsAvg.toFixed(1).replace(".",",")+" images/s · réseau de neurones local";
+}
+
+/* ---------- Photo ---------- */
+function analyzePhotoFile(file){
+ if(!file) return;
+ if(!file.type || file.type.indexOf("image/")!==0){ setState("Veuillez choisir une image.",""); return; }
+ if(mode==="camera") stopCamera();
+ var url=URL.createObjectURL(file), img=new Image();
+ img.onload=function(){
+  var sc=Math.min(1,1280/Math.max(img.naturalWidth,img.naturalHeight));
+  var w=Math.max(1,Math.round(img.naturalWidth*sc)), h=Math.max(1,Math.round(img.naturalHeight*sc));
+  photoBase=document.createElement("canvas"); photoBase.width=w; photoBase.height=h;
+  photoBase.getContext("2d").drawImage(img,0,0,w,h);
+  URL.revokeObjectURL(url);
+  canvas.width=w; canvas.height=h; canvas.hidden=false; $("placeholder").hidden=true;
+  mode="photo"; generation++; alertOn=false; $("alert").hidden=true; lastDets=[];
+  $("btnStart").textContent="Démarrer la caméra"; $("btnStart").classList.remove("stop");
+  $("perf").textContent="";
+  drawPhoto();
+  runPhotoInference();
+ };
+ img.onerror=function(){ URL.revokeObjectURL(url); setState("Impossible d’ouvrir cette image.",""); };
+ img.src=url;
+}
+function drawPhoto(){
+ if(!photoBase) return;
+ canvas.width=photoBase.width; canvas.height=photoBase.height;
+ ctx.drawImage(photoBase,0,0,canvas.width,canvas.height);
+ drawBoxes(ctx,canvas.width,canvas.height,visibleDets());
+}
+async function runPhotoInference(){
+ if(!photoBase) return;
+ setState("Analyse de la photo…","");
+ if(modelState==="loading"){ $("perf").textContent="Chargement du modèle…"; }
+ while(modelState==="loading"){ await sleep(150); if(mode!=="photo") return; }
+ if(modelState==="error" || !session){ setState("Modèle indisponible : impossible d’analyser la photo.","alarm"); return; }
+ try{
+  var t0=performance.now();
+  var out=await session.run({pixel_values:tensorFrom(photoBase)});
+  if(mode!=="photo") return;
+  lastMs=performance.now()-t0;
+  lastDets=decode(out.scores,out.boxes,photoBase.width,photoBase.height);
+  drawPhoto();
+  var vis=visibleDets();
+  if(vis.length){ raiseAlert(vis,false); setState("Analyse terminée — "+vis.length+" détection"+(vis.length>1?"s":"")+" à vérifier","alarm"); }
+  else { hideAlert(); setState("Analyse terminée — aucune détection au-dessus du seuil","on"); }
+  $("perf").textContent="Analyse photo : "+Math.round(lastMs)+" ms · réseau de neurones local";
+ }catch(e){ setState("Erreur d’analyse : "+(e&&e.message?e.message:e),"alarm"); }
+}
+
+/* ---------- Événements ---------- */
+$("btnStart").addEventListener("click",function(){ ensureAudio(); if(mode==="camera") stopCamera(); else startCamera(); });
+$("btnSwitch").addEventListener("click",function(){
+ ensureAudio();
+ facing = facing==="environment" ? "user" : "environment";
+ if(mode==="camera"){ stopCamera(); startCamera(); }
+ else setState("Caméra sélectionnée : "+(facing==="user"?"avant":"arrière")+".","");
+});
+$("photoFile").addEventListener("change",function(e){
+ var f=e.target.files&&e.target.files[0]; e.target.value=""; analyzePhotoFile(f);
+});
+$("thr").addEventListener("input",function(){
+ threshold=parseFloat($("thr").value);
+ $("thrv").textContent=threshold.toFixed(2).replace(".",",");
+ if(mode==="photo" && photoBase){
+  drawPhoto();
+  var vis=visibleDets();
+  if(vis.length){ if(!alertOn) raiseAlert(vis,false); else paintAlert(vis); setState("Analyse terminée — "+vis.length+" détection"+(vis.length>1?"s":"")+" à vérifier","alarm"); }
+  else { hideAlert(); setState("Analyse terminée — aucune détection au-dessus du seuil","on"); }
+ } else if(mode==="camera" && alertOn && visibleDets().length===0){ hideAlert(); setState("● DÉTECTION ACTIVE","on"); }
+});
+document.addEventListener("pointerdown",ensureAudio,{passive:true});
+window.addEventListener("pagehide",function(){
+ generation++;
+ if(stream){ stream.getTracks().forEach(function(t){t.stop();}); stream=null; }
+});
+
+/* ---------- Démarrage ---------- */
+initModel();
+setTimeout(function(){ if(mode==="idle" && !starting) startCamera(); },250);
+})();
+</script>
+</body>
+</html>
