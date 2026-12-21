@@ -99,6 +99,7 @@ var stream=null, facing="environment", mode="idle";
 var generation=0, starting=false;
 var lastDets=[], lastMs=0, fpsAvg=0;
 var camViews=null, camBuckets=null, camIdx=0, camDims="";
+var DEBUG=false; try{DEBUG=new URLSearchParams(location.search).get("debug")==="1";}catch(e){}
 var threshold=0.50, alertOn=false, hitFrames=0, missFrames=0;
 var photoBase=null, audioCtx=null;
 var MODELS={
@@ -423,6 +424,7 @@ async function runPhotoInference(){
  try{
   var W=photoBase.width, H=photoBase.height, views=buildViews(W,H);
   var t0=performance.now(), all=[], vi, v, t1, out, ds;
+  if(DEBUG) $("modelState").textContent="DEBUG — analyse par vue…";
   for(vi=0;vi<views.length;vi++){
    if(mode!=="photo" || g!==generation) return;
    v=views[vi];
@@ -432,6 +434,7 @@ async function runPhotoInference(){
    if(mode!=="photo" || g!==generation) return;
    lastMs=performance.now()-t1;
    ds=mapDets(out,v);
+   if(DEBUG){ var sm=[]; for(var z=0;z<ds.length && z<3;z++) sm.push(CLS[ds[z].c]+" "+Math.round(ds[z].s*100)+"%"); $("modelState").textContent="DEBUG · vue "+(vi+1)+"/"+views.length+" ["+v.x+","+v.y+" "+v.w+"x"+v.h+"] : "+(sm.length?sm.join(", "):"aucune")+(vi>0?"  ||  "+$("modelState").textContent.replace("DEBUG · ",""):""); }
    for(var k=0;k<ds.length;k++) all.push(ds[k]);
    lastDets=mergeDets(all.slice(),W,H);
    drawPhoto();
