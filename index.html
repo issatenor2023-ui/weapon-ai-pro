@@ -253,7 +253,7 @@ function stopCamera(){
  video.srcObject=null;
  mode="idle"; lastDets=[]; hitFrames=0; missFrames=0; fpsAvg=0; alertOn=false; $("alert").hidden=true;
  canvas.hidden=true; $("placeholder").hidden=false;
- $("placeholder").innerHTML="Caméra arrêtée.<br><span class="hint">Appuyez sur « Démarrer la caméra » pour reprendre.</span>";
+ $("placeholder").innerHTML="Caméra arrêtée.<br><span class='hint'>Appuyez sur « Démarrer la caméra » pour reprendre.</span>";
  $("btnStart").textContent="Démarrer la caméra"; $("btnStart").classList.remove("stop");
  $("perf").textContent="";
  setState(modelState==="ready" ? "Caméra arrêtée." : "Caméra arrêtée · modèle en cours de chargement…","");
