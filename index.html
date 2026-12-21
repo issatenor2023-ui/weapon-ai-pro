@@ -76,8 +76,8 @@ footer a{color:#9fb6cf}
  </div>
  <div class="panel">
   <div class="thrRow">
-   <label for="thr">Seuil de détection <input id="thr" type="range" min="0.20" max="0.90" step="0.05" value="0.45"><span class="hint">Plus haut = moins de fausses alertes ; plus bas = plus sensible.</span></label>
-   <b id="thrv">0,45</b>
+   <label for="thr">Seuil de détection <input id="thr" type="range" min="0.20" max="0.90" step="0.05" value="0.50"><span class="hint">Plus haut = moins de fausses alertes ; plus bas = plus sensible.</span></label>
+   <b id="thrv">0,50</b>
   </div>
   <div id="perf"></div>
   <div id="modelState">Chargement du moteur de détection…</div>
@@ -98,7 +98,7 @@ var session=null, modelState="loading";
 var stream=null, facing="environment", mode="idle";
 var generation=0, starting=false;
 var lastDets=[], lastMs=0, fpsAvg=0;
-var threshold=0.45, alertOn=false, hitFrames=0, missFrames=0;
+var threshold=0.50, alertOn=false, hitFrames=0, missFrames=0;
 var photoBase=null, audioCtx=null;
 
 function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
