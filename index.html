@@ -144,19 +144,30 @@ function tensorFrom(source,v){
 
 /* Vues d'analyse : image entière + 3 bandes panoramiques superposées.
    Un cutter ou une lame fine est souvent mieux vu quand il remplit davantage la zone analysée. */
-function buildViews(w,h){
- var A=w/h;
- var hf=Math.min(0.80,Math.max(0.35,0.47*A));
- var fx=0.03, fw=0.94, views=[{x:0,y:0,w:w,h:h}], i;
- for(i=0;i<3;i++){
-  var y0=(1-hf)*i/2;
-  var vx=Math.round(fx*w), vy=Math.round(y0*h), vw=Math.round(fw*w), vh=Math.round(hf*h);
+function buildViews(w,h,camera){
+ var A=w/h, views=[{x:0,y:0,w:w,h:h}], i, j;
+ if(camera){
+  /* Caméra : plein cadre + 5 fenêtres rapprochées autour de la zone visée. */
+  var cw=0.68, ch=Math.min(0.68,Math.max(0.34,cw*A/2));
+  var cxs=[(1-cw)/2], cys=[(1-ch)/2];
+  for(i=0;i<cxs.length;i++) for(j=0;j<cys.length;j++){
+   var cvx=Math.round(cxs[i]*w), cvy=Math.round(cys[j]*h), cvw=Math.round(cw*w), cvh=Math.round(ch*h);
+   views.push({x:cvx,y:cvy,w:cvw,h:cvh});
+  }
+  return views;
+ }
+ /* Photo : fenêtres recadrées qui font ressortir lames et cutters, sur toute la surface. */
+ var fw=0.78, fh=Math.min(0.72,Math.max(0.30,0.39*A));
+ var xs=[0,(1-fw)/2,1-fw], ys=[0,(1-fh)/2,1-fh];
+ for(j=0;j<ys.length;j++) for(i=0;i<xs.length;i++){
+  var vx=Math.round(xs[i]*w), vy=Math.round(ys[j]*h), vw=Math.round(fw*w), vh=Math.round(fh*h);
   vw=Math.max(32,Math.min(w-vx,vw)); vh=Math.max(32,Math.min(h-vy,vh));
   if(vw<w*0.2 || vh<h*0.15) continue;
   views.push({x:vx,y:vy,w:vw,h:vh});
  }
  return views;
 }
+
 function mapDets(out,v){
  var ds=decode(out.scores,out.boxes,v.w,v.h), i;
  for(i=0;i<ds.length;i++){ ds[i].x0+=v.x; ds[i].y0+=v.y; ds[i].x1+=v.x; ds[i].y1+=v.y; }
@@ -334,7 +345,7 @@ function renderLoop(g){
 }
 
 function initCamViews(w,h){
- camViews=buildViews(w,h); camBuckets=[]; camIdx=0; camDims=w+"x"+h;
+ camViews=buildViews(w,h,true); camBuckets=[]; camIdx=0; camDims=w+"x"+h;
  for(var i=0;i<camViews.length;i++) camBuckets.push({dets:[],ts:0});
 }
 
