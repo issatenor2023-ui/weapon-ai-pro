@@ -1,0 +1,26 @@
+{
+  "name": "WEAPON AI PRO — détection d’armes en temps réel",
+  "short_name": "WEAPON AI",
+  "description": "Détection de formes évoquant une arme à feu ou un couteau par la caméra du téléphone, avec un modèle exécuté localement dans le navigateur.",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#070b11",
+  "theme_color": "#0a0f16",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
