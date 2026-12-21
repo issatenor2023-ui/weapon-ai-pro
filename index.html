@@ -100,6 +100,13 @@ var generation=0, starting=false;
 var lastDets=[], lastMs=0, fpsAvg=0;
 var threshold=0.50, alertOn=false, hitFrames=0, missFrames=0;
 var photoBase=null, audioCtx=null;
+var MODELS={
+ small:{file:"./model/weapon-detector-small-int8.onnx",label:"D-FINE nano int8 · 7 Mo"},
+ base:{file:"./model/weapon-detector-base-int8.onnx",label:"D-FINE small int8 · 15 Mo"}
+};
+var modelKey="small";
+try{ var mk=new URLSearchParams(location.search).get("model"); if(mk==="base"||mk==="small") modelKey=mk; }catch(e){}
+var MODEL=MODELS[modelKey];
 
 function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
 function setState(t,cls){var el=$("state");el.textContent=t;el.className=cls||"";}
@@ -112,10 +119,10 @@ async function initModel(){
   ort.env.wasm.numThreads=1;
   ort.env.wasm.simd=true;
   ort.env.logLevel="error";
-  $("modelState").textContent="Téléchargement du modèle (7 Mo)…";
-  session=await ort.InferenceSession.create("./model/weapon-detector-small-int8.onnx",{executionProviders:["wasm"]});
+  $("modelState").textContent="Téléchargement du modèle ("+MODEL.label+")…";
+  session=await ort.InferenceSession.create(MODEL.file,{executionProviders:["wasm"]});
   modelState="ready";
-  $("modelState").textContent="Modèle prêt · D-FINE nano int8 · 7 Mo · exécution locale";
+  $("modelState").textContent="Modèle prêt · "+MODEL.label+" · exécution locale";
   if(mode==="idle" && !starting) setState("Modèle prêt. Choisissez « Démarrer la caméra » ou « Analyser une photo ».","");
  }catch(e){
   modelState="error";
