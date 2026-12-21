@@ -1,4 +1,4 @@
-const CACHE = 'weapon-ai-pro-v1';
+const CACHE = 'weapon-ai-pro-v2';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './ort/ort.min.js', './ort/ort-wasm-simd-threaded.wasm', './ort/ort-wasm-simd-threaded.mjs', './model/weapon-detector-small-int8.onnx'];
 
 self.addEventListener('install', event => {
