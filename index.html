@@ -108,7 +108,7 @@ try{ var st=parseFloat(localStorage.getItem("wap_thr")); if(st>=0.45&&st<=0.90) 
 var ALARM_STRONG=0.65;   /* confiance élevée : alerte dès la première analyse */
 var CONFIRM_PASSES=2;    /* sinon : 2 analyses concordantes avant l'alerte */
 
-var modelState="loading", engine="wasm", worker=null, workerReady=false, workerModel=null;
+var modelState="loading", engine="wasm", worker=null, workerReady=false, workerModel=null, loadingModel=null;
 var readyWaiters=[];
 var stream=null, facing="environment", mode="idle";
 var generation=0, starting=false;
@@ -127,7 +127,7 @@ function engineLabel(){ return engine==="webgpu" ? "accélération graphique Web
 function rejectPending(err){ var k; for(k in pending){ try{ pending[k].rej(err); }catch(e){} } pending={}; }
 function failWaiters(err){ var w=readyWaiters; readyWaiters=[]; for(var i=0;i<w.length;i++){ try{ w[i].rej(err); }catch(e){} } }
 function initWorker(k){
- workerReady=false; workerModel=null; modelState="loading"; engine="wasm"; streak=0; lastCand=[];
+ workerReady=false; workerModel=null; loadingModel=k; modelState="loading"; engine="wasm"; streak=0; lastCand=[];
  if(worker){ try{worker.terminate();}catch(e){} worker=null; }
  rejectPending(new Error("moteur en cours de rechargement"));
  setModelText("Chargement du moteur et du modèle ("+MODELS[k].label+")…");
@@ -147,17 +147,20 @@ function initWorker(k){
 }
 function ensureModel(k){
  if(workerReady && workerModel===k) return Promise.resolve();
- return new Promise(function(res,rej){ readyWaiters.push({res:res,rej:rej}); initWorker(k); });
+ return new Promise(function(res,rej){
+  readyWaiters.push({res:res,rej:rej});
+  if(!(modelState==="loading" && loadingModel===k)) initWorker(k);
+ });
 }
 function onWorkerReady(m){
  if(m.error){
-  modelState="error"; workerReady=false; workerModel=null;
+  modelState="error"; workerReady=false; workerModel=null; loadingModel=null;
   setModelText("Modèle indisponible : "+m.error);
   failWaiters(new Error(m.error));
   if(mode==="camera") setState("Modèle indisponible pour la caméra.","alarm");
   return;
  }
- workerModel=m.model; workerReady=true; modelState="ready"; engine=(m.ep==="webgpu")?"webgpu":"wasm";
+ workerModel=m.model; workerReady=true; loadingModel=null; modelState="ready"; engine=(m.ep==="webgpu")?"webgpu":"wasm";
  setModelText("Modèle prêt · "+MODELS[m.model].label+" · "+engineLabel()+" · exécution locale");
  var w=readyWaiters; readyWaiters=[]; for(var i=0;i<w.length;i++){ try{ w[i].res(); }catch(e){} }
  if(mode==="idle" && !starting) setState("Modèle prêt. Choisissez « Démarrer la caméra » ou « Analyser une photo ».","");
