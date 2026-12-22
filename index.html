@@ -120,6 +120,7 @@ var photoBase=null, audioCtx=null;
 function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
 function setState(t,cls){var el=$("state");el.textContent=t;el.className=cls||"";}
 function fmtMs(ms){ if(ms<1000) return Math.round(ms)+" ms"; return (ms/1000).toFixed(1).replace(".",",")+" s"; }
+function debugSummary(list,n){ var out=[],i; for(i=0;i<list.length && i<n;i++) out.push(CLS[list[i].c]+" "+Math.round(list[i].s*100)+"% ["+Math.round(list[i].x0)+","+Math.round(list[i].y0)+"-"+Math.round(list[i].x1)+","+Math.round(list[i].y1)+"]"); return out.join(", ")||"aucune"; }
 function setModelText(t){ $("modelState").textContent=t; }
 function engineLabel(){ return engine==="webgpu" ? "accélération graphique WebGPU" : "calcul CPU (WASM)"; }
 
@@ -464,6 +465,7 @@ async function runPhotoInference(){
   lastDets=mergeDets(all.slice(),W,H);
   drawPhoto();
   $("perf").textContent="Analyse photo : image entière · "+fmtMs(d0.ms)+" · "+engineLabel();
+  if(DEBUG) setModelText("DEBUG vue1 : "+debugSummary(arr,3));
   /* Deuxième passe ciblée : uniquement autour d’un objet déjà repéré (vérification rapprochée). */
   var props=arr.filter(function(d){return d.s>=0.25;});
   props.sort(function(a,b){return b.s-a.s;});
@@ -487,6 +489,7 @@ async function runPhotoInference(){
    lastDets=mergeDets(all.slice(),W,H);
    drawPhoto();
    $("perf").textContent="Analyse photo : vue "+(ri+2)+" / "+(picked.length+1)+" · "+fmtMs(r.ms)+" · "+engineLabel();
+   if(DEBUG) setModelText(($("modelState").textContent||"")+"  ||  ZOOM "+(ri+1)+" ["+v.x+","+v.y+" "+v.w+"x"+v.h+"] : "+debugSummary(dr,3));
   }
   if(mode!=="photo" || g!==generation) return;
   lastDets=mergeDets(all,W,H);
