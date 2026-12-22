@@ -475,7 +475,7 @@ async function runPhotoInference(){
   }
   for(var ri=0;ri<picked.length;ri++){
    if(mode!=="photo" || g!==generation) return;
-   var p=picked[ri], bw=p.x1-p.x0, bh=p.y1-p.y0, pad=0.15;
+   var p=picked[ri], bw=p.x1-p.x0, bh=p.y1-p.y0, pad=0;
    var v={x:Math.max(0,Math.round(p.x0-pad*bw)), y:Math.max(0,Math.round(p.y0-pad*bh)), w:0, h:0};
    v.w=Math.min(W,Math.round(p.x1+pad*bw))-v.x; v.h=Math.min(H,Math.round(p.y1+pad*bh))-v.y;
    if(v.w<48||v.h<48) continue;
