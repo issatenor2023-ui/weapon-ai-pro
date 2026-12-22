@@ -1,5 +1,5 @@
-const CACHE = 'weapon-ai-pro-v7';
-const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './ort/ort.min.js', './ort/ort-wasm-simd-threaded.wasm', './ort/ort-wasm-simd-threaded.mjs', './model/weapon-detector-base-int8.onnx'];
+const CACHE = 'weapon-ai-pro-v8';
+const ASSETS = ['./', './index.html', './worker.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './ort/ort.min.js', './ort/ort-wasm-simd-threaded.wasm', './ort/ort-wasm-simd-threaded.mjs', './model/weapon-detector-small-int8.onnx'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
