@@ -36,6 +36,7 @@ main{max-width:760px;margin:auto;padding:12px 12px 36px}
 .controls{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
 button,.filebtn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:14px 12px;border:0;border-radius:13px;font:800 15px system-ui,Arial,sans-serif;cursor:pointer;text-align:center;user-select:none}
 button:disabled{opacity:.5}
+.hintbox{margin-top:8px;font-size:12px;color:#8596aa;line-height:1.5}
 #btnStart{grid-column:1/-1;background:linear-gradient(180deg,#f04b57,#c81e2c);color:#fff;box-shadow:0 6px 18px #e6394640}
 #btnStart.stop{background:#213044;color:#e7eef7;box-shadow:none;border:1px solid var(--line)}
 button.sec,.filebtn{background:var(--panel);color:var(--text);border:1px solid var(--line)}
@@ -76,10 +77,11 @@ footer a{color:#9fb6cf}
  </div>
  <div class="panel">
   <div class="thrRow">
-   <label for="thr">Seuil de détection <input id="thr" type="range" min="0.20" max="0.90" step="0.05" value="0.50"><span class="hint">Plus haut = moins de fausses alertes ; plus bas = plus sensible.</span></label>
-   <b id="thrv">0,50</b>
+   <label for="thr">Seuil de détection <input id="thr" type="range" min="0.45" max="0.90" step="0.05" value="0.55"><span class="hint">Plus haut = moins de fausses alertes ; plus bas = plus sensible.</span></label>
+   <b id="thrv">0,55</b>
   </div>
   <div id="perf"></div>
+  <div class="hintbox">Caméra : modèle rapide, 1 analyse par vue. Photo : modèle précis avec vérification rapprochée autour de l’objet repéré.</div>
   <div id="modelState">Chargement du moteur de détection…</div>
  </div>
  <small class="disc"><b>À lire.</b> Cette application repère des formes évoquant une arme à feu ou un couteau. Elle ne peut pas distinguer une arme réelle d’un jouet, d’une réplique, d’un accessoire ou d’un couteau de cuisine, et elle peut se tromper (faux positifs comme faux négatifs). Une absence d’alerte ne signifie pas qu’aucune arme n’est présente. Ne l’utilisez pas comme seule base pour juger une personne ou une situation.</small>
@@ -94,151 +96,109 @@ var S=640, CLS=["Arme à feu","Couteau"], COLORS=["#ff3b4e","#ffb020"];
 var video=$("video"), canvas=$("view"), ctx=canvas.getContext("2d");
 var tmp=document.createElement("canvas"); tmp.width=S; tmp.height=S;
 var tctx=tmp.getContext("2d",{willReadFrequently:true});
-var session=null, modelState="loading";
+/* Caméra : modèle rapide (7 Mo). Photo : modèle précis (15 Mo). */
+var MODELS={
+ small:{file:"./model/weapon-detector-small-int8.onnx",label:"rapide · D-FINE nano int8 · 7 Mo"},
+ base:{file:"./model/weapon-detector-base-int8.onnx",label:"précis · D-FINE small int8 · 15 Mo"}
+};
+var DEBUG=false; try{DEBUG=new URLSearchParams(location.search).get("debug")==="1";}catch(e){}
+
+var threshold=0.55;
+try{ var st=parseFloat(localStorage.getItem("wap_thr")); if(st>=0.45&&st<=0.90) threshold=st; }catch(e){}
+var ALARM_STRONG=0.65;   /* confiance élevée : alerte dès la première analyse */
+var CONFIRM_PASSES=2;    /* sinon : 2 analyses concordantes avant l'alerte */
+
+var modelState="loading", engine="wasm", worker=null, workerReady=false, workerModel=null;
+var readyWaiters=[];
 var stream=null, facing="environment", mode="idle";
 var generation=0, starting=false;
-var lastDets=[], lastMs=0, fpsAvg=0;
-var camViews=null, camBuckets=null, camIdx=0, camDims="";
-var DEBUG=false; try{DEBUG=new URLSearchParams(location.search).get("debug")==="1";}catch(e){}
-var threshold=0.50, alertOn=false, hitFrames=0, missFrames=0;
+var seq=0, pending={};
+var lastDets=[], lastMs=0, lastTotalMs=0;
+var streak=0, lastCand=[], alertOn=false;
 var photoBase=null, audioCtx=null;
-var MODELS={
- small:{file:"./model/weapon-detector-small-int8.onnx",label:"D-FINE nano int8 · 7 Mo"},
- base:{file:"./model/weapon-detector-base-int8.onnx",label:"D-FINE small int8 · 15 Mo"}
-};
-var modelKey="base";
-try{ var mk=new URLSearchParams(location.search).get("model"); if(mk==="base"||mk==="small") modelKey=mk; }catch(e){}
-var MODEL=MODELS[modelKey];
 
 function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
 function setState(t,cls){var el=$("state");el.textContent=t;el.className=cls||"";}
+function fmtMs(ms){ if(ms<1000) return Math.round(ms)+" ms"; return (ms/1000).toFixed(1).replace(".",",")+" s"; }
+function setModelText(t){ $("modelState").textContent=t; }
+function engineLabel(){ return engine==="webgpu" ? "accélération graphique WebGPU" : "calcul CPU (WASM)"; }
 
-/* ---------- Modèle ---------- */
-async function initModel(){
- try{
-  if(typeof ort==="undefined") throw new Error("moteur ONNX Runtime introuvable");
-  ort.env.wasm.wasmPaths=new URL("./ort/",location.href).href;
-  ort.env.wasm.numThreads=1;
-  ort.env.wasm.simd=true;
-  ort.env.logLevel="error";
-  $("modelState").textContent="Téléchargement du modèle ("+MODEL.label+")…";
-  session=await ort.InferenceSession.create(MODEL.file,{executionProviders:["wasm"]});
-  modelState="ready";
-  $("modelState").textContent="Modèle prêt · "+MODEL.label+" · exécution locale";
-  if(mode==="idle" && !starting) setState("Modèle prêt. Choisissez « Démarrer la caméra » ou « Analyser une photo ».","");
- }catch(e){
-  modelState="error";
-  $("modelState").textContent="Modèle indisponible : "+(e&&e.message?e.message:e);
-  if(mode==="idle") setState("Impossible de charger le modèle de détection.","");
- }
+/* ---------- Moteur (Web Worker) ---------- */
+function rejectPending(err){ var k; for(k in pending){ try{ pending[k].rej(err); }catch(e){} } pending={}; }
+function failWaiters(err){ var w=readyWaiters; readyWaiters=[]; for(var i=0;i<w.length;i++){ try{ w[i].rej(err); }catch(e){} } }
+function initWorker(k){
+ workerReady=false; workerModel=null; modelState="loading"; engine="wasm"; streak=0; lastCand=[];
+ if(worker){ try{worker.terminate();}catch(e){} worker=null; }
+ rejectPending(new Error("moteur en cours de rechargement"));
+ setModelText("Chargement du moteur et du modèle ("+MODELS[k].label+")…");
+ try{ worker=new Worker("./worker.js"); }
+ catch(err){ modelState="error"; setModelText("Moteur indisponible : "+(err&&err.message?err.message:err)); failWaiters(new Error("worker indisponible")); return; }
+ worker.onmessage=function(ev){
+  var m=ev.data||{};
+  if(m.type==="ready"){ onWorkerReady(m); return; }
+  if(m.type==="result"){ var p=pending[m.id]; if(!p) return; delete pending[m.id]; if(m.error) p.rej(new Error(m.error)); else p.res(m); }
+ };
+ worker.onerror=function(ev){
+  modelState="error"; workerReady=false;
+  setModelText("Moteur de détection indisponible : "+(ev&&ev.message?ev.message:"erreur de chargement"));
+  failWaiters(new Error("worker en erreur"));
+ };
+ worker.postMessage({type:"init", model:k, file:new URL(MODELS[k].file,location.href).href, preferGPU:true});
 }
-
-function tensorFrom(source,v){
+function ensureModel(k){
+ if(workerReady && workerModel===k) return Promise.resolve();
+ return new Promise(function(res,rej){ readyWaiters.push({res:res,rej:rej}); initWorker(k); });
+}
+function onWorkerReady(m){
+ if(m.error){
+  modelState="error"; workerReady=false; workerModel=null;
+  setModelText("Modèle indisponible : "+m.error);
+  failWaiters(new Error(m.error));
+  if(mode==="camera") setState("Modèle indisponible pour la caméra.","alarm");
+  return;
+ }
+ workerModel=m.model; workerReady=true; modelState="ready"; engine=(m.ep==="webgpu")?"webgpu":"wasm";
+ setModelText("Modèle prêt · "+MODELS[m.model].label+" · "+engineLabel()+" · exécution locale");
+ var w=readyWaiters; readyWaiters=[]; for(var i=0;i<w.length;i++){ try{ w[i].res(); }catch(e){} }
+ if(mode==="idle" && !starting) setState("Modèle prêt. Choisissez « Démarrer la caméra » ou « Analyser une photo ».","");
+ if(mode==="camera") setState("● DÉTECTION ACTIVE","on");
+}
+function requestDetect(data){
+ return new Promise(function(res,rej){
+  if(!worker||!workerReady){ rej(new Error("moteur non prêt")); return; }
+  var id=++seq; pending[id]={res:res,rej:rej};
+  try{ worker.postMessage({type:"detect",id:id,buf:data.buffer},[data.buffer]); }catch(e){ delete pending[id]; rej(e); }
+ });
+}
+async function detectView(source,v){
  tctx.imageSmoothingQuality="high";
  if(v) tctx.drawImage(source,v.x,v.y,v.w,v.h,0,0,S,S); else tctx.drawImage(source,0,0,S,S);
- var d=tctx.getImageData(0,0,S,S).data;
- var x=new Float32Array(3*S*S), n=S*S, i, j=0;
- for(i=0;i<n;i++,j+=4){x[i]=d[j]/255;x[n+i]=d[j+1]/255;x[2*n+i]=d[j+2]/255;}
- return new ort.Tensor("float32",x,[1,3,S,S]);
+ var data=tctx.getImageData(0,0,S,S).data;
+ return await requestDetect(data);
+}
+function mapNorm(ds,v){
+ var out=[],i;
+ for(i=0;i<ds.length;i++) out.push({c:ds[i].c,s:ds[i].s,amb:false,x0:v.x+ds[i].x0*v.w,y0:v.y+ds[i].y0*v.h,x1:v.x+ds[i].x1*v.w,y1:v.y+ds[i].y1*v.h});
+ return out;
 }
 
-/* Vues d'analyse : image entière + 3 bandes panoramiques superposées.
-   Un cutter ou une lame fine est souvent mieux vu quand il remplit davantage la zone analysée. */
-function buildViews(w,h,camera){
- var A=w/h, views=[{x:0,y:0,w:w,h:h}], i, j;
- if(camera){
-  /* Caméra : plein cadre + 5 fenêtres rapprochées autour de la zone visée. */
-  var cw=0.68, ch=Math.min(0.68,Math.max(0.34,cw*A/2));
-  var cxs=[(1-cw)/2], cys=[(1-ch)/2];
-  for(i=0;i<cxs.length;i++) for(j=0;j<cys.length;j++){
-   var cvx=Math.round(cxs[i]*w), cvy=Math.round(cys[j]*h), cvw=Math.round(cw*w), cvh=Math.round(ch*h);
-   views.push({x:cvx,y:cvy,w:cvw,h:cvh});
-  }
-  return views;
- }
- /* Photo : fenêtres recadrées qui font ressortir lames et cutters, sur toute la surface. */
- var fw=0.78, fh=Math.min(0.72,Math.max(0.30,0.39*A));
- var xs=[0,(1-fw)/2,1-fw], ys=[0,(1-fh)/2,1-fh];
- for(j=0;j<ys.length;j++) for(i=0;i<xs.length;i++){
-  var vx=Math.round(xs[i]*w), vy=Math.round(ys[j]*h), vw=Math.round(fw*w), vh=Math.round(fh*h);
-  vw=Math.max(32,Math.min(w-vx,vw)); vh=Math.max(32,Math.min(h-vy,vh));
-  if(vw<w*0.2 || vh<h*0.15) continue;
-  views.push({x:vx,y:vy,w:vw,h:vh});
- }
- return views;
-}
-
-function mapDets(out,v){
- var ds=decode(out.scores,out.boxes,v.w,v.h), i;
- for(i=0;i<ds.length;i++){ ds[i].x0+=v.x; ds[i].y0+=v.y; ds[i].x1+=v.x; ds[i].y1+=v.y; }
- return ds;
-}
-function mergeDets(list,w,h){
- list.sort(function(a,b){return b.s-a.s;});
- return suppress(list,w,h);
-}
+/* ---------- Filtrage des détections ---------- */
 function overlapFrac(a,b){
  var iw=Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0), ih=Math.min(a.y1,b.y1)-Math.max(a.y0,b.y0);
  if(iw<=0||ih<=0) return 0;
  var inter=iw*ih, aa=(a.x1-a.x0)*(a.y1-a.y0), bb=(b.x1-b.x0)*(b.y1-b.y0);
  return inter/Math.min(aa,bb);
 }
-
-/* Deuxième passe : un cutter repéré comme « arme à feu » est recadré de près puis reclassé. */
-async function refinePhoto(all,W,H,g){
- var props=all.filter(function(d){return d.c===0 && d.s>=0.50;});
- props.sort(function(a,b){return b.s-a.s;});
- var picked=[],i,j,p,dup;
- for(i=0;i<props.length && picked.length<3;i++){
-  p=props[i]; dup=false;
-  for(j=0;j<picked.length;j++){ if(overlapFrac(p,picked[j])>0.55){dup=true;break;} }
-  if(!dup) picked.push(p);
- }
- var refined=[], ri, pad=0.10, v, out, ds, z, sm;
- for(ri=0;ri<picked.length;ri++){
-  p=picked[ri];
-  var bw=p.x1-p.x0, bh=p.y1-p.y0;
-  var x0=Math.max(0,Math.round(p.x0-pad*bw)), y0=Math.max(0,Math.round(p.y0-pad*bh));
-  var x1=Math.min(W,Math.round(p.x1+pad*bw)), y1=Math.min(H,Math.round(p.y1+pad*bh));
-  v={x:x0,y:y0,w:x1-x0,h:y1-y0};
-  if(v.w<80||v.h<60) continue;
-  if(mode!=="photo" || g!==generation) return null;
-  setState("Analyse approfondie… vérification rapprochée "+(ri+1)+" / "+picked.length,"");
-  out=await session.run({pixel_values:tensorFrom(photoBase,v)});
-  if(mode!=="photo" || g!==generation) return null;
-  ds=mapDets(out,v);
-  if(DEBUG){ sm=[]; for(z=0;z<ds.length && z<3;z++) sm.push(CLS[ds[z].c]+" "+Math.round(ds[z].s*100)+"%"); $("modelState").textContent=$("modelState").textContent+"  ||  RECADRAGE "+(ri+1)+" ["+v.x+","+v.y+" "+v.w+"x"+v.h+"] : "+(sm.length?sm.join(", "):"aucune"); }
-  for(z=0;z<ds.length;z++){ ds[z].refined=true; refined.push(ds[z]); }
-  await sleep(0);
- }
- return refined;
-}
-
-function decode(scores,boxes,w,h){
- var q=scores.dims[1], out=[], i, c, cx, cy, bw, bh, s;
- for(i=0;i<q;i++){
-  cx=boxes.data[i*4]; cy=boxes.data[i*4+1]; bw=boxes.data[i*4+2]; bh=boxes.data[i*4+3];
-  for(c=0;c<CLS.length;c++){
-   s=scores.data[i*CLS.length+c];
-   if(s>=0.10) out.push({c:c,s:s,x0:(cx-bw/2)*w,y0:(cy-bh/2)*h,x1:(cx+bw/2)*w,y1:(cy+bh/2)*h});
-  }
- }
- out.sort(function(a,b){return b.s-a.s;});
- return suppress(out,w,h);
-}
-
-/* Filtre les cadres hors champ et les détections en double (même objet proposé plusieurs fois). */
-function suppress(list,w,h){
- var kept=[], i, j, a, b;
- for(i=0;i<list.length;i++){
-  a=list[i];
+function mergeDets(list,w,h){
+ var sorted=list.slice().sort(function(a,b){return b.s-a.s;});
+ var kept=[], i, j, a, b, dup;
+ for(i=0;i<sorted.length;i++){
+  a=sorted[i];
   var ox=(a.x1-a.x0)*(a.y1-a.y0); if(!(ox>0)) continue;
   var x0=Math.max(0,a.x0), y0=Math.max(0,a.y0), x1=Math.min(w,a.x1), y1=Math.min(h,a.y1);
   var vw=x1-x0, vh=y1-y0; if(vw<6||vh<6) continue;
   if((vw*vh)/ox<0.45) continue;
-  var cx=(a.x0+a.x1)/2, cy=(a.y0+a.y1)/2;
-  if(cx<0||cx>w||cy<0||cy>h) continue;
-  var dup=false;
+  dup=false;
   for(j=0;j<kept.length;j++){
    b=kept[j];
    var iw=Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0), ih=Math.min(a.y1,b.y1)-Math.max(a.y0,b.y0);
@@ -265,12 +225,13 @@ function drawBoxes(g,cw,ch,dets){
   var d=dets[k];
   var x=Math.max(0,d.x0), y=Math.max(0,d.y0), x2=Math.min(cw,d.x1), y2=Math.min(ch,d.y1);
   var w=x2-x, h=y2-y; if(w<2||h<2) continue;
-  g.strokeStyle=d.amb?"#ff8a3d":COLORS[d.c]; g.strokeRect(x,y,w,h);
+  var col=d.amb?"#ff8a3d":COLORS[d.c];
+  g.strokeStyle=col; g.strokeRect(x,y,w,h);
   var label=(d.amb?"Lame / objet suspect":CLS[d.c])+"  "+Math.round(d.s*100)+" %";
   var tw=g.measureText(label).width, pad=lw*1.4, bh=fs+lw*2.4;
   var ty=y-bh; if(ty<0) ty=y;
   var bw=tw+pad*2, lx=x; if(lx+bw>cw) lx=Math.max(0,cw-bw);
-  g.fillStyle=COLORS[d.c]; g.fillRect(lx,ty,bw,bh);
+  g.fillStyle=col; g.fillRect(lx,ty,bw,bh);
   g.fillStyle="#140609"; g.fillText(label,lx+pad,ty+bh/2+1);
  }
 }
@@ -341,13 +302,14 @@ async function startCamera(){
   stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:720}}});
   video.srcObject=stream;
   await video.play();
-  mode="camera"; lastDets=[]; hitFrames=0; missFrames=0; alertOn=false; $("alert").hidden=true; fpsAvg=0; camViews=null; camBuckets=null; camIdx=0; camDims="";
+  mode="camera"; lastDets=[]; streak=0; lastCand=[]; alertOn=false; $("alert").hidden=true;
   photoBase=null;
   $("placeholder").hidden=true; canvas.hidden=false;
   $("btnStart").textContent="Arrêter la caméra"; $("btnStart").classList.add("stop");
-  setState(modelState==="ready" ? "● DÉTECTION ACTIVE" : "● CAMÉRA ACTIVE — chargement du modèle…", modelState==="ready"?"on":"");
+  setState(modelState==="ready" && workerModel==="small" ? "● DÉTECTION ACTIVE" : "● CAMÉRA ACTIVE — chargement du modèle…", modelState==="ready" && workerModel==="small"?"on":"");
   var g=++generation;
   renderLoop(g); detectLoop(g);
+  ensureModel("small").catch(function(){});
  }catch(err){
   var msg=err&&err.message?err.message:"Impossible d’ouvrir la caméra.";
   if(err&&err.name==="NotAllowedError") msg="Accès caméra refusé. Autorisez la caméra pour ce site dans les paramètres de Chrome, puis réessayez.";
@@ -368,7 +330,7 @@ function stopCamera(){
  if(stream){ stream.getTracks().forEach(function(t){t.stop();}); stream=null; }
  try{ video.pause(); }catch(e){}
  video.srcObject=null;
- mode="idle"; lastDets=[]; hitFrames=0; missFrames=0; fpsAvg=0; alertOn=false; $("alert").hidden=true;
+ mode="idle"; lastDets=[]; streak=0; lastCand=[]; alertOn=false; $("alert").hidden=true;
  canvas.hidden=true; $("placeholder").hidden=false;
  $("placeholder").innerHTML="Caméra arrêtée.<br><span class='hint'>Appuyez sur « Démarrer la caméra » pour reprendre.</span>";
  $("btnStart").textContent="Démarrer la caméra"; $("btnStart").classList.remove("stop");
@@ -387,57 +349,57 @@ function renderLoop(g){
  requestAnimationFrame(function(){renderLoop(g);});
 }
 
-function initCamViews(w,h){
- camViews=buildViews(w,h,true); camBuckets=[]; camIdx=0; camDims=w+"x"+h;
- for(var i=0;i<camViews.length;i++) camBuckets.push({dets:[],ts:0});
-}
-
 async function detectLoop(g){
  while(g===generation && mode==="camera"){
-  if(modelState==="error"){ await sleep(600); continue; }
-  if(modelState!=="ready" || video.readyState<2 || !video.videoWidth){ await sleep(150); continue; }
-  if(document.hidden){ await sleep(300); continue; }
+  if(modelState==="error"){ await sleep(800); continue; }
+  if(!workerReady || workerModel!=="small" || video.readyState<2 || !video.videoWidth){ await sleep(200); continue; }
+  if(document.hidden){ await sleep(400); continue; }
   try{
    var vw=video.videoWidth, vh=video.videoHeight;
-   if(!camViews || camDims!==(vw+"x"+vh)) initCamViews(vw,vh);
-   /* Une vue différente à chaque passage : plein cadre puis bandes rapprochées.
-      Les détections récentes de chaque vue sont fusionnées pour garder une alerte stable. */
-   var ci=camIdx; camIdx=(camIdx+1)%camViews.length;
-   var v=camViews[ci];
-   var t0=performance.now();
-   var out=await session.run({pixel_values:tensorFrom(video,v)});
+   var t0=Date.now();
+   var r=await detectView(video,null);
    if(g!==generation || mode!=="camera") return;
-   lastMs=performance.now()-t0;
-   var inst=1000/Math.max(1,lastMs+45);
-   fpsAvg=fpsAvg? fpsAvg*0.75+inst*0.25 : inst;
-   var ds=mapDets(out,v);
-   camBuckets[ci]={dets:ds,ts:performance.now()};
-   var ttl=Math.max(3000,lastMs*camViews.length*2.2);
-   var now=performance.now(), comb=[], bi, k, bk;
-   for(bi=0;bi<camBuckets.length;bi++){
-    bk=camBuckets[bi];
-    if(bk && bk.dets && (now-bk.ts)<=ttl){ for(k=0;k<bk.dets.length;k++) comb.push(bk.dets[k]); }
-   }
-   lastDets=mergeDets(comb,vw,vh);
-   cameraFrame();
+   lastMs=r.ms; lastTotalMs=Date.now()-t0;
+   var dets=mapNorm(r.dets,{x:0,y:0,w:vw,h:vh});
+   onCameraResult(dets,vw,vh);
   }catch(e){
-   setState("Erreur d’analyse : "+(e&&e.message?e.message:e),"alarm");
+   if(modelState==="ready" && g===generation && mode==="camera") setState("Erreur d’analyse : "+(e&&e.message?e.message:e),"alarm");
    await sleep(900);
   }
-  await sleep(30);
+  await sleep(60);
  }
 }
 
-function cameraFrame(){
- var vis=visibleDets();
- if(vis.length>0){ hitFrames++; missFrames=0; }
- else { missFrames++; if(missFrames>=Math.max(2,(camViews?camViews.length:1)*2)) hitFrames=0; }
- if(hitFrames>=2){
+function sameKind(a,b){ return a.c===b.c; }
+function onCameraResult(dets,vw,vh){
+ var vis=[],i,j,matched=false;
+ for(i=0;i<dets.length;i++){ if(dets[i].s>=threshold) vis.push(dets[i]); }
+ if(vis.length && lastCand.length){
+  for(i=0;i<vis.length && !matched;i++) for(j=0;j<lastCand.length;j++){
+   if(sameKind(vis[i],lastCand[j]) && overlapFrac(vis[i],lastCand[j])>=0.25){ matched=true; break; }
+  }
+ }
+ if(vis.length===0){ streak=0; lastCand=[]; }
+ else { streak = matched ? streak+1 : 1; lastCand=vis.slice(); }
+ lastDets=dets;
+ cameraFrame(vis);
+}
+function cameraFrame(vis){
+ var maxs=0,i;
+ for(i=0;i<vis.length;i++) if(vis[i].s>maxs) maxs=vis[i].s;
+ var strong = vis.length>0 && maxs>=ALARM_STRONG;
+ var confirmed = vis.length>0 && streak>=CONFIRM_PASSES;
+ if(strong || confirmed){
   if(!alertOn){ raiseAlert(vis,true); setState("● ALERTE EN COURS","alarm"); }
   else { paintAlert(vis); }
- } else if(alertOn && missFrames>=3){ hideAlert(); setState("● DÉTECTION ACTIVE","on"); }
- else if(!alertOn){ setState("● DÉTECTION ACTIVE","on"); }
- $("perf").textContent="Analyse : "+Math.round(lastMs)+" ms/vue · "+fpsAvg.toFixed(1).replace(".",",")+" vues/s · "+camViews.length+" vues en rotation · réseau local";
+ } else if(vis.length>0){
+  if(alertOn){ paintAlert(vis); }
+  else { setState("● DÉTECTION ACTIVE · objet à confirmer ("+Math.round(maxs*100)+" %) — contrôlez l’image",""); }
+ } else {
+  if(alertOn){ hideAlert(); setState("● DÉTECTION ACTIVE","on"); }
+  else if(streak===0){ setState("● DÉTECTION ACTIVE","on"); }
+ }
+ $("perf").textContent="Analyse : "+fmtMs(lastMs)+" par vue · 1 vue plein cadre · "+engineLabel();
 }
 
 /* ---------- Photo ---------- */
@@ -453,7 +415,7 @@ function analyzePhotoFile(file){
   photoBase.getContext("2d").drawImage(img,0,0,w,h);
   URL.revokeObjectURL(url);
   canvas.width=w; canvas.height=h; canvas.hidden=false; $("placeholder").hidden=true;
-  mode="photo"; generation++; alertOn=false; $("alert").hidden=true; lastDets=[];
+  mode="photo"; generation++; alertOn=false; $("alert").hidden=true; lastDets=[]; lastMs=0;
   $("btnStart").textContent="Démarrer la caméra"; $("btnStart").classList.remove("stop");
   $("perf").textContent="";
   drawPhoto();
@@ -468,52 +430,79 @@ function drawPhoto(){
  ctx.drawImage(photoBase,0,0,canvas.width,canvas.height);
  drawBoxes(ctx,canvas.width,canvas.height,visibleDets());
 }
+
+function photoVerdict(){
+ var vis=visibleDets(), maxs=0, refined=false, i;
+ if(!vis.length){ hideAlert(); setState("Analyse terminée — aucune détection au-dessus du seuil","on"); return; }
+ for(i=0;i<vis.length;i++){ if(vis[i].s>maxs) maxs=vis[i].s; if(vis[i].refined) refined=true; }
+ if(maxs>=ALARM_STRONG || (refined && maxs>=0.50)){
+  raiseAlert(vis,false);
+  setState("Analyse terminée — "+vis.length+" détection"+(vis.length>1?"s":"")+" à vérifier","alarm");
+ } else {
+  $("alert").hidden=true; alertOn=false;
+  setState("Analyse terminée — détection faible ("+Math.round(maxs*100)+" %) : à confirmer en rapprochant l’objet et en refaisant une photo.","");
+ }
+}
+
 async function runPhotoInference(){
  if(!photoBase) return;
- setState("Analyse de la photo…","");
- if(modelState==="loading"){ $("perf").textContent="Chargement du modèle…"; }
- while(modelState==="loading"){ await sleep(150); if(mode!=="photo") return; }
- if(modelState==="error" || !session){ setState("Modèle indisponible : impossible d’analyser la photo.","alarm"); return; }
  var g=generation;
+ setState("Analyse de la photo…","");
+ try{ await ensureModel("base"); }
+ catch(err){ if(mode==="photo" && g===generation) setState("Modèle indisponible : impossible d’analyser la photo.","alarm"); return; }
+ if(mode!=="photo" || g!==generation) return;
+ var W=photoBase.width,H=photoBase.height,t0=Date.now();
  try{
-  var W=photoBase.width, H=photoBase.height, views=buildViews(W,H);
-  var t0=performance.now(), all=[], vi, v, t1, out, ds;
-  if(DEBUG) $("modelState").textContent="DEBUG — analyse par vue…";
-  for(vi=0;vi<views.length;vi++){
+  setState("Analyse de la photo… image entière","");
+  var d0=await detectView(photoBase,null);
+  if(mode!=="photo" || g!==generation) return;
+  var arr=mapNorm(d0.dets,{x:0,y:0,w:W,h:H});
+  var all=arr.slice();
+  lastDets=mergeDets(all.slice(),W,H);
+  drawPhoto();
+  $("perf").textContent="Analyse photo : image entière · "+fmtMs(d0.ms)+" · "+engineLabel();
+  /* Deuxième passe ciblée : uniquement autour d’un objet déjà repéré (vérification rapprochée). */
+  var props=arr.filter(function(d){return d.s>=0.25;});
+  props.sort(function(a,b){return b.s-a.s;});
+  var picked=[],i,j,dup;
+  for(i=0;i<props.length && picked.length<2;i++){
+   dup=false;
+   for(j=0;j<picked.length;j++){ if(overlapFrac(props[i],picked[j])>0.55){ dup=true; break; } }
+   if(!dup) picked.push(props[i]);
+  }
+  for(var ri=0;ri<picked.length;ri++){
    if(mode!=="photo" || g!==generation) return;
-   v=views[vi];
-   setState("Analyse approfondie… vue "+(vi+1)+" / "+views.length,"");
-   t1=performance.now();
-   out=await session.run({pixel_values:tensorFrom(photoBase,v)});
+   var p=picked[ri], bw=p.x1-p.x0, bh=p.y1-p.y0, pad=0.15;
+   var v={x:Math.max(0,Math.round(p.x0-pad*bw)), y:Math.max(0,Math.round(p.y0-pad*bh)), w:0, h:0};
+   v.w=Math.min(W,Math.round(p.x1+pad*bw))-v.x; v.h=Math.min(H,Math.round(p.y1+pad*bh))-v.y;
+   if(v.w<48||v.h<48) continue;
+   setState("Analyse approfondie… vérification rapprochée "+(ri+1)+" / "+picked.length,"");
+   var r=await detectView(photoBase,v);
    if(mode!=="photo" || g!==generation) return;
-   lastMs=performance.now()-t1;
-   ds=mapDets(out,v);
-   if(DEBUG){ var sm=[]; for(var z=0;z<ds.length && z<3;z++) sm.push(CLS[ds[z].c]+" "+Math.round(ds[z].s*100)+"% ["+Math.round(ds[z].x1-ds[z].x0)+"x"+Math.round(ds[z].y1-ds[z].y0)+"]"); $("modelState").textContent="DEBUG · vue "+(vi+1)+"/"+views.length+" ["+v.x+","+v.y+" "+v.w+"x"+v.h+"] : "+(sm.length?sm.join(", "):"aucune")+(vi>0?"  ||  "+$("modelState").textContent.replace("DEBUG · ",""):""); }
-   for(var k=0;k<ds.length;k++) all.push(ds[k]);
+   var dr=mapNorm(r.dets,v);
+   for(var k=0;k<dr.length;k++){ dr[k].refined=true; all.push(dr[k]); }
    lastDets=mergeDets(all.slice(),W,H);
    drawPhoto();
-   $("perf").textContent="Analyse photo : vue "+(vi+1)+" / "+views.length+" · "+Math.round(lastMs)+" ms · réseau local";
-   await sleep(0);
+   $("perf").textContent="Analyse photo : vue "+(ri+2)+" / "+(picked.length+1)+" · "+fmtMs(r.ms)+" · "+engineLabel();
   }
   if(mode!=="photo" || g!==generation) return;
-  lastMs=performance.now()-t0;
   lastDets=mergeDets(all,W,H);
-  /* Le modèle hésite sur un cutter : s'il voit aussi une lame dans une autre vue au même endroit,
-     on signale un objet suspect de type lame plutôt qu'une arme à feu. */
+  /* Un cutter ambivalent : le modèle hésite entre arme à feu et couteau au même endroit. */
   var knifeEvidence=all.filter(function(d){return d.c===1 && d.s>=0.35;});
-  var di,ki;
-  for(di=0;di<lastDets.length;di++){
+  for(var di=0;di<lastDets.length;di++){
    if(lastDets[di].c!==0) continue;
-   for(ki=0;ki<knifeEvidence.length;ki++){
+   for(var ki=0;ki<knifeEvidence.length;ki++){
     if(overlapFrac(lastDets[di],knifeEvidence[ki])>=0.30){ lastDets[di].amb=true; break; }
    }
   }
   drawPhoto();
-  var vis=visibleDets();
-  if(vis.length){ raiseAlert(vis,false); setState("Analyse terminée — "+vis.length+" détection"+(vis.length>1?"s":"")+" à vérifier","alarm"); }
-  else { hideAlert(); setState("Analyse terminée — aucune détection au-dessus du seuil","on"); }
-  $("perf").textContent="Analyse photo : "+Math.round(lastMs)+" ms · "+views.length+" vues analysées (pleine + zoom) · réseau de neurones local";
- }catch(e){ setState("Erreur d’analyse : "+(e&&e.message?e.message:e),"alarm"); }
+  photoVerdict();
+  var totalMs=Date.now()-t0;
+  $("perf").textContent="Analyse photo : "+fmtMs(totalMs)+" · "+(picked.length+1)+" vue"+(picked.length?"s":"")+" analysée"+(picked.length?"s":"")+" · "+engineLabel();
+ }catch(e){
+  if(mode!=="photo" || g!==generation) return;
+  setState("Erreur d’analyse : "+(e&&e.message?e.message:e),"alarm");
+ }
 }
 
 /* ---------- Événements ---------- */
@@ -530,21 +519,21 @@ $("photoFile").addEventListener("change",function(e){
 $("thr").addEventListener("input",function(){
  threshold=parseFloat($("thr").value);
  $("thrv").textContent=threshold.toFixed(2).replace(".",",");
- if(mode==="photo" && photoBase){
-  drawPhoto();
-  var vis=visibleDets();
-  if(vis.length){ if(!alertOn) raiseAlert(vis,false); else paintAlert(vis); setState("Analyse terminée — "+vis.length+" détection"+(vis.length>1?"s":"")+" à vérifier","alarm"); }
-  else { hideAlert(); setState("Analyse terminée — aucune détection au-dessus du seuil","on"); }
- } else if(mode==="camera" && alertOn && visibleDets().length===0){ hideAlert(); setState("● DÉTECTION ACTIVE","on"); }
+ try{ localStorage.setItem("wap_thr",String(threshold)); }catch(e){}
+ if(mode==="photo" && photoBase){ drawPhoto(); photoVerdict(); }
+ else if(mode==="camera" && alertOn && visibleDets().length===0){ hideAlert(); setState("● DÉTECTION ACTIVE","on"); }
 });
 document.addEventListener("pointerdown",ensureAudio,{passive:true});
 window.addEventListener("pagehide",function(){
  generation++;
  if(stream){ stream.getTracks().forEach(function(t){t.stop();}); stream=null; }
+ if(worker){ try{worker.terminate();}catch(e){} worker=null; }
 });
 
 /* ---------- Démarrage ---------- */
-initModel();
+$("thr").value=String(threshold);
+$("thrv").textContent=threshold.toFixed(2).replace(".",",");
+ensureModel("small").catch(function(){});
 setTimeout(function(){ if(mode==="idle" && !starting) startCamera(); },250);
 })();
 </script>
